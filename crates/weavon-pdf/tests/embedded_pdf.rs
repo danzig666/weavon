@@ -1671,7 +1671,7 @@ fn falls_back_to_alt_text_for_bad_images() {
         ("longer than the header allows", "bomb.png"),
         ("truncated chunk", "cut.png"),
         ("40000 x 1", "wide.png"),
-        ("not a JPEG, PNG, GIF, or WebP", "text.png"),
+        ("not a JPEG, PNG, GIF, WebP, or TIFF", "text.png"),
     ] {
         assert!(
             messages
@@ -11170,4 +11170,106 @@ fn hebrew_ltr_paragraph_with_number_and_english_round_trips_in_logical_order() {
             "expected logical order {expected:?} in extracted PDF text, got: {extracted:?}"
         );
     }
+}
+
+/// Builds a little-endian TIFF file with one uncompressed strip.
+fn tiff(width: u32, height: u32, samples: u16, photometric: u16, pixels: &[u8]) -> Vec<u8> {
+    let entries: [(u16, u16, u32, u32); 9] = [
+        (256, 4, 1, width),
+        (257, 4, 1, height),
+        (258, 3, 1, 8),
+        (259, 3, 1, 1),
+        (262, 3, 1, u32::from(photometric)),
+        (273, 4, 1, 0), // The strip offset, set below.
+        (277, 3, 1, u32::from(samples)),
+        (278, 4, 1, height),
+        (279, 4, 1, pixels.len() as u32),
+    ];
+    let ifd_len = 2 + entries.len() * 12 + 4;
+    let data_at = 8 + ifd_len as u32;
+    let mut file = b"II\x2A\x00\x08\x00\x00\x00".to_vec();
+    file.extend((entries.len() as u16).to_le_bytes());
+    for (tag, kind, count, value) in entries {
+        let value = if tag == 273 { data_at } else { value };
+        file.extend(tag.to_le_bytes());
+        file.extend(kind.to_le_bytes());
+        file.extend(count.to_le_bytes());
+        if kind == 3 {
+            file.extend((value as u16).to_le_bytes());
+            file.extend([0, 0]);
+        } else {
+            file.extend(value.to_le_bytes());
+        }
+    }
+    file.extend([0; 4]);
+    file.extend(pixels);
+    file
+}
+
+#[test]
+fn decodes_tiff_images() {
+    let decoded = |name: &str, file: &[u8]| -> (Vec<ImageObject>, Vec<Vec<u8>>) {
+        let mut context = media_context(&[(name, file)]);
+        let pdf = render_with(
+            &doc(&[], vec![Block::Para(vec![image(name, "x", &[])])]),
+            &mut context,
+        );
+        assert!(
+            fallback_codes(&context).is_empty(),
+            "{name}: {:?}",
+            context.diagnostics()
+        );
+        let images = image_objects(&pdf);
+        let data = images.iter().map(|image| inflate(&image.data)).collect();
+        (images, data)
+    };
+
+    // Uncompressed RGB and grey: the samples stay as they are.
+    let rgb = [
+        10, 20, 30, 40, 50, 60, 70, 80, 90, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+    ];
+    let (images, data) = decoded("rgb.tif", &tiff(3, 2, 3, 2, &rgb));
+    assert_eq!(images.len(), 1);
+    assert!(
+        images[0]
+            .dict
+            .contains("/Width 3 /Height 2 /ColorSpace /DeviceRGB")
+    );
+    assert_eq!(data[0], rgb);
+    let (images, data) = decoded("gray.tif", &tiff(2, 1, 1, 0, &[0, 200]));
+    assert!(images[0].dict.contains("/ColorSpace /DeviceGray"));
+    assert_eq!(data[0], [255, 55], "WhiteIsZero is inverted");
+
+    // An LZW image with a predictor and alpha, as macOS writes them, gets a
+    // soft mask.
+    let lzw = include_bytes!("fixtures/tiff/rgba_tiff_lzw_p2_rps8.tif");
+    let (images, _) = decoded("mac.tiff", lzw);
+    assert_eq!(images.len(), 2);
+    assert!(
+        images[0]
+            .dict
+            .contains("/Width 97 /Height 61 /ColorSpace /DeviceRGB")
+            && images[0].dict.contains("/SMask ")
+    );
+
+    // A CCITT Group 4 fax image.
+    let fax = include_bytes!("fixtures/tiff/bilevel_group4_p1_rps8.tif");
+    let (images, _) = decoded("fax.tif", fax);
+    assert!(images[0].dict.contains("/ColorSpace /DeviceGray"));
+
+    // BigTIFF falls back to the alt text with a reason.
+    let mut context = media_context(&[("big.tif", b"II\x2B\x00\x08\x00\x00\x00")]);
+    let pdf = render_with(
+        &doc(&[], vec![Block::Para(vec![image("big.tif", "big", &[])])]),
+        &mut context,
+    );
+    assert!(image_objects(&pdf).is_empty());
+    assert!(
+        context
+            .diagnostics()
+            .iter()
+            .any(|d| d.code == "W_PDF_IMAGE_FALLBACK" && d.message.contains("BigTIFF")),
+        "{:?}",
+        context.diagnostics()
+    );
 }

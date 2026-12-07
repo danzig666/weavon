@@ -562,8 +562,10 @@ fn parse_pdf_max_pages_val(value: &Val) -> PdfResult<usize> {
 /// Images load from the media bag, from `data:` URIs and through the host,
 /// with the resource path and `context.limits.max_resource_size`. A
 /// sandboxed host gets no network images. An image that does not load, or
-/// that is not a baseline or progressive JPEG or a non-interlaced PNG, gives
+/// that is not a JPEG, PNG, GIF, WebP or TIFF image the engine reads, gives
 /// the diagnostic `W_PDF_IMAGE_FALLBACK`, and the PDF shows its alt text.
+/// TIFF images show their first page; BigTIFF, old-style JPEG, uncompressed
+/// YCbCr and CIE Lab TIFF images are not read.
 /// An SVG image becomes a vector form XObject; an SVG feature that the
 /// engine does not draw gives `W_SVG_FEATURE_UNSUPPORTED`.
 /// The limits are 8192 pixels for each side, 32 MiB of decoded data for

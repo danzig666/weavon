@@ -135,3 +135,157 @@ pub(super) fn downscale_buffers(
     }
     (out_color, out_alpha)
 }
+
+/// Collects converted rows and scales them down with a box filter as they
+/// arrive. It gives the same result as [`downscale_buffers`], with premultiplied colour when there is alpha.
+pub(super) struct RowScaler {
+    src_h: usize,
+    dst_w: usize,
+    dst_h: usize,
+    channels: usize,
+    color: Vec<u8>,
+    alpha: Option<Vec<u8>>,
+    /// The destination column of each source column, when scaling.
+    columns: Vec<usize>,
+    /// The number of source columns of each destination column.
+    widths: Vec<u64>,
+    sums: Vec<u64>,
+    alpha_sums: Vec<u64>,
+    /// Source rows read, and source rows in the sums.
+    row: usize,
+    rows_in_sums: u64,
+    out_row: usize,
+}
+
+impl RowScaler {
+    pub(super) fn new(
+        src_w: u32,
+        src_h: u32,
+        dst_w: u32,
+        dst_h: u32,
+        channels: usize,
+        has_alpha: bool,
+    ) -> Self {
+        let (sw, sh, dw, dh) = (
+            src_w as usize,
+            src_h as usize,
+            dst_w as usize,
+            dst_h as usize,
+        );
+        let scaled = sw != dw || sh != dh;
+        let mut columns = Vec::new();
+        let mut widths = Vec::new();
+        if scaled {
+            columns = vec![0; sw];
+            widths = vec![0; dw];
+            for (dx, width) in widths.iter_mut().enumerate() {
+                let x0 = dx * sw / dw;
+                let x1 = ((dx + 1) * sw / dw).max(x0 + 1).min(sw);
+                for slot in &mut columns[x0..x1] {
+                    *slot = dx;
+                }
+                *width = (x1 - x0) as u64;
+            }
+        }
+        RowScaler {
+            src_h: sh,
+            dst_w: dw,
+            dst_h: dh,
+            channels,
+            color: vec![0; dw * dh * channels],
+            alpha: has_alpha.then(|| vec![255; dw * dh]),
+            sums: vec![0; if scaled { dw * channels } else { 0 }],
+            alpha_sums: vec![0; if scaled && has_alpha { dw } else { 0 }],
+            columns,
+            widths,
+            row: 0,
+            rows_in_sums: 0,
+            out_row: 0,
+        }
+    }
+
+    fn scaled(&self) -> bool {
+        !self.columns.is_empty() || self.src_h != self.dst_h
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        self.color.len()
+            + self.alpha.as_ref().map_or(0, Vec::len)
+            + (self.sums.len() + self.alpha_sums.len() + self.widths.len()) * 8
+            + self.columns.len() * 8
+    }
+
+    pub(super) fn push_row(&mut self, pixels: &[u8], alphas: Option<&[u8]>) {
+        let channels = self.channels;
+        if !self.scaled() {
+            let start = self.row * self.dst_w * channels;
+            if let Some(out) = self.color.get_mut(start..start + pixels.len()) {
+                out.copy_from_slice(pixels);
+            }
+            if let (Some(out), Some(alphas)) = (self.alpha.as_mut(), alphas) {
+                let start = self.row * self.dst_w;
+                if let Some(out) = out.get_mut(start..start + alphas.len()) {
+                    out.copy_from_slice(alphas);
+                }
+            }
+            self.row += 1;
+            return;
+        }
+        for (x, pixel) in pixels.chunks_exact(channels).enumerate() {
+            let dx = self.columns[x];
+            if let Some(alphas) = alphas {
+                let a = u64::from(alphas[x]);
+                self.alpha_sums[dx] += a;
+                for (c, &value) in pixel.iter().enumerate() {
+                    self.sums[dx * channels + c] += u64::from(value) * a;
+                }
+            } else {
+                for (c, &value) in pixel.iter().enumerate() {
+                    self.sums[dx * channels + c] += u64::from(value);
+                }
+            }
+        }
+        self.row += 1;
+        self.rows_in_sums += 1;
+        let dy = self.out_row;
+        if dy < self.dst_h {
+            let y1 = ((dy + 1) * self.src_h / self.dst_h).max(dy * self.src_h / self.dst_h + 1);
+            if self.row >= y1.min(self.src_h) {
+                self.flush();
+            }
+        }
+    }
+
+    fn flush(&mut self) {
+        let channels = self.channels;
+        let dy = self.out_row;
+        for dx in 0..self.dst_w {
+            let count = (self.widths[dx] * self.rows_in_sums).max(1);
+            let out = (dy * self.dst_w + dx) * channels;
+            if let Some(alpha) = self.alpha.as_mut() {
+                let sum_a = self.alpha_sums[dx];
+                alpha[dy * self.dst_w + dx] = ((sum_a + count / 2) / count) as u8;
+                for c in 0..channels {
+                    let sum = self.sums[dx * channels + c];
+                    self.color[out + c] = (sum + sum_a / 2).checked_div(sum_a).unwrap_or(0) as u8;
+                }
+                self.alpha_sums[dx] = 0;
+            } else {
+                for c in 0..channels {
+                    let sum = self.sums[dx * channels + c];
+                    self.color[out + c] = ((sum + count / 2) / count) as u8;
+                }
+            }
+        }
+        self.sums.fill(0);
+        self.rows_in_sums = 0;
+        self.out_row += 1;
+    }
+
+    /// Returns the colour samples and the alpha samples, if any pixel is
+    /// not opaque.
+    pub(super) fn finish(self) -> (Vec<u8>, Option<Vec<u8>>) {
+        let alpha = self.alpha.filter(|alpha| alpha.iter().any(|&a| a != 255));
+        (self.color, alpha)
+    }
+}

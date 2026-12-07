@@ -148,6 +148,17 @@ fn is_svg(bytes: &[u8], url: &str, mime: &str) -> bool {
 /// Why an image did not load.
 pub(super) struct Failure(Box<FailureKind>);
 
+#[cfg(test)]
+impl Failure {
+    /// The reason of a skipped image, for tests.
+    pub(super) fn skip_reason(&self) -> Option<&str> {
+        match &*self.0 {
+            FailureKind::Skip(reason) => Some(reason),
+            _ => None,
+        }
+    }
+}
+
 enum FailureKind {
     /// The conversion must stop, for example at the deadline.
     Stop(BoxError),
@@ -341,7 +352,7 @@ impl ImageStore {
                                 short_url(url)
                             ),
                         )
-                        .with_help("Use a JPEG, PNG, GIF, WebP or SVG image within the size limits."),
+                        .with_help("Use a JPEG, PNG, GIF, WebP, TIFF or SVG image within the size limits."),
                     );
                     None
                 }
@@ -525,7 +536,7 @@ fn pack_decoded(
     Ok((image, cost))
 }
 
-/// Decodes JPEG, PNG, GIF, or WebP bytes. Returns the image and the bytes that
+/// Decodes JPEG, PNG, GIF, WebP, or TIFF bytes. Returns the image and the bytes that
 /// count against the document budget.
 fn decode(
     bytes: Vec<u8>,
@@ -597,7 +608,15 @@ fn decode(
         budget.check(cost)?;
         return Ok((packed, cost));
     }
-    skip("the image is not a JPEG, PNG, GIF, or WebP file")
+    if image_decode::is_tiff(&bytes) || image_decode::is_bigtiff(&bytes) {
+        let max_bytes = budget.document.min(budget.work).min(MAX_IMAGE_BYTES);
+        let (decoded, orig_w, orig_h) = image_decode::decode_tiff(&bytes, context, max_bytes)?;
+        let (packed, cost) = pack_decoded(decoded, orig_w, orig_h, &bytes, context)?;
+        *work = work.saturating_add(cost);
+        budget.check(cost)?;
+        return Ok((packed, cost));
+    }
+    skip("the image is not a JPEG, PNG, GIF, WebP, or TIFF file")
 }
 
 /// Returns a URL for a message: a data URI shows only its media type.

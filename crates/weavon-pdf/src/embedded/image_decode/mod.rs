@@ -1,8 +1,9 @@
-//! Pure-Rust image decoders for CMYK/oversized JPEG, GIF, and WebP.
+//! Pure-Rust image decoders for CMYK/oversized JPEG, GIF, WebP, and TIFF.
 
 mod gif;
 mod jpeg;
 mod scale;
+mod tiff;
 mod webp;
 mod webp_vp8;
 mod webp_vp8_tables;
@@ -13,6 +14,7 @@ use super::image::{ColorSpace, Failure, MAX_IMAGE_BYTES, skip};
 pub(super) use gif::{decode_gif, is_gif};
 pub(super) use jpeg::decode_jpeg;
 pub(super) use scale::target_dimensions;
+pub(super) use tiff::{decode_tiff, is_bigtiff, is_tiff};
 pub(super) use webp::{decode_webp, is_webp};
 
 pub(super) const MAX_INPUT_DIMENSION: u32 = 32_768;

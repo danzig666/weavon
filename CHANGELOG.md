@@ -3,6 +3,20 @@
 This file records each notable change to Weavon. The version numbers follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Embedded PDF engine
+
+- Show TIFF images, such as the scans and macOS screenshots that Word files
+  often hold, instead of their alt text. The engine reads the first page of
+  a TIFF file: strips or tiles, chunky or planar samples, both byte orders,
+  uncompressed, LZW, Deflate, PackBits, CCITT (Modified Huffman, T.4 and
+  T.6) and JPEG data, the horizontal and floating-point predictors, and
+  bilevel, grey, palette, RGB and CMYK images with 1 to 16 bits or 32-bit
+  float samples and straight or premultiplied alpha. BigTIFF, old-style
+  JPEG, uncompressed YCbCr and CIE Lab TIFF images still fall back to the
+  alt text with `W_PDF_IMAGE_FALLBACK`.
+
 ## [0.3.0] - 2026-12-07
 
 This release moves compatibility mode to Pandoc 3.14, adds major embedded PDF,
