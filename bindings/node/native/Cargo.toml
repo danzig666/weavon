@@ -1,6 +1,6 @@
 [package]
 name = "weavon-napi"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"

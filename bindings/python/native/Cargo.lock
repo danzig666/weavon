@@ -293,7 +293,7 @@ checksum = "3b09c83c3c29d37506a3e260c08c03743a6bb66a9cd432c6934ab501a190571f"
 
 [[package]]
 name = "weavon"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "flate2",
  "weavon-archive",
@@ -334,7 +334,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-archive"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "flate2",
  "weavon-ast",
@@ -344,7 +344,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-asciidoc"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-core",
@@ -357,7 +357,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-ast"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "compact_str",
  "weavon-ast-core",
@@ -365,14 +365,14 @@ dependencies = [
 
 [[package]]
 name = "weavon-ast-core"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "compact_str",
 ]
 
 [[package]]
 name = "weavon-bibtex"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-archive",
  "weavon-ast",
@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-buildutil"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "flate2",
  "zopfli",
@@ -395,7 +395,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-citeproc"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "flate2",
  "weavon-ast",
@@ -406,7 +406,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-commonmark"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-commonmark-cold",
@@ -415,7 +415,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-commonmark-cold"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-core",
@@ -424,7 +424,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-core"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "nix",
  "weavon-ast",
@@ -436,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-data"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "flate2",
  "weavon-buildutil",
@@ -444,7 +444,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-djot"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-core",
@@ -455,7 +455,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-docx"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-archive",
  "weavon-ast",
@@ -471,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-embed"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "flate2",
  "weavon-archive",
@@ -482,7 +482,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-epub"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-archive",
  "weavon-ast",
@@ -498,7 +498,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-font"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "unicode-bidi",
  "unicode-linebreak",
@@ -507,7 +507,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-highlight"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "flate2",
  "weavon-ast",
@@ -517,14 +517,14 @@ dependencies = [
 
 [[package]]
 name = "weavon-highlight-core"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
 ]
 
 [[package]]
 name = "weavon-html"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-core",
@@ -539,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-html-core"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-highlight",
@@ -548,7 +548,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-html-reader"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-archive",
  "weavon-ast",
@@ -559,7 +559,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-html-reader-cold"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-archive",
  "weavon-ast",
@@ -569,7 +569,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-ipynb"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-archive",
  "weavon-ast",
@@ -580,7 +580,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-latex"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-citeproc",
@@ -595,7 +595,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-latex-core"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-highlight",
@@ -604,7 +604,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-latex-reader"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-core",
@@ -614,7 +614,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-latex-reader-core"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-core",
@@ -622,18 +622,18 @@ dependencies = [
 
 [[package]]
 name = "weavon-layout"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-layout-core",
 ]
 
 [[package]]
 name = "weavon-layout-core"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 
 [[package]]
 name = "weavon-light"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-archive",
  "weavon-ast",
@@ -648,7 +648,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-markdown"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-core",
@@ -659,7 +659,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-markdown-core"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-core",
@@ -668,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-markdown-writer"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-core",
@@ -681,7 +681,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-math"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "flate2",
  "weavon-ast",
@@ -690,7 +690,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-native"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-core",
@@ -698,7 +698,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-odt"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-archive",
  "weavon-ast",
@@ -714,7 +714,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-office"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-archive",
  "weavon-ast",
@@ -730,7 +730,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-org"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-core",
@@ -742,7 +742,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-pdf"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "flate2",
  "weavon-archive",
@@ -752,6 +752,7 @@ dependencies = [
  "weavon-data",
  "weavon-embed",
  "weavon-font",
+ "weavon-highlight",
  "weavon-latex-reader",
  "weavon-math",
  "weavon-tagsoup",
@@ -760,7 +761,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-pod"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-core",
@@ -768,7 +769,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-python"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "pyo3",
  "serde_json",
@@ -781,7 +782,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-roff"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-core",
@@ -794,7 +795,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-rst"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-core",
@@ -805,7 +806,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-rtf"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-archive",
  "weavon-ast",
@@ -817,7 +818,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-tabular"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-core",
@@ -825,7 +826,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-tagsoup"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-core",
@@ -834,14 +835,14 @@ dependencies = [
 
 [[package]]
 name = "weavon-tagsoup-core"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-core",
 ]
 
 [[package]]
 name = "weavon-tail-writers"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-archive",
  "weavon-ast",
@@ -856,7 +857,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-templates"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-layout",
@@ -864,7 +865,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-typst"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-buildutil",
@@ -878,7 +879,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-vector"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "flate2",
  "weavon-ast",
@@ -888,7 +889,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-wiki"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-ast",
  "weavon-core",
@@ -903,7 +904,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-xmlformats"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 dependencies = [
  "weavon-archive",
  "weavon-ast",
@@ -918,7 +919,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-yaml"
-version = "0.3.0"
+version = "0.3.1-tiff.1"
 
 [[package]]
 name = "zlib-rs"

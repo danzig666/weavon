@@ -13,7 +13,7 @@ authors.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-weavon = { path = "../weavon", version = "0.3.0", default-features = false }
+weavon = { path = "../weavon", version = "0.3.1-tiff.1", default-features = false }
 weavon-ast = { workspace = true }
 weavon-core = { workspace = true }
 # The default templates of `standalone` output. `weavon-core` already links it.
