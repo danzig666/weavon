@@ -16,6 +16,8 @@
 #   docker build --build-arg WEAVON_SOURCE=source -t weavon:dev .
 
 ARG WEAVON_VERSION=v0.3.0
+# The GitHub repository whose release archives the image installs.
+ARG WEAVON_REPO=weavon/weavon
 ARG WEAVON_SOURCE=release
 # Keep this value equal to the channel in rust-toolchain.toml.
 ARG RUST_VERSION=1.99.1
@@ -24,6 +26,7 @@ ARG RUST_VERSION=1.99.1
 # Debian 12 runtime (glibc 2.36) runs them.
 FROM --platform=$BUILDPLATFORM debian:12-slim AS binary-release
 ARG WEAVON_VERSION
+ARG WEAVON_REPO
 ARG TARGETARCH
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
@@ -36,7 +39,7 @@ RUN set -eu; \
       *) echo "weavon: no release archive for the platform linux/$TARGETARCH" >&2; exit 1 ;; \
     esac; \
     name="weavon-$WEAVON_VERSION-$target"; \
-    base="https://github.com/weavon/weavon/releases/download/$WEAVON_VERSION"; \
+    base="https://github.com/$WEAVON_REPO/releases/download/$WEAVON_VERSION"; \
     curl -fsSL --retry 3 -o "$name.tar.gz" "$base/$name.tar.gz"; \
     curl -fsSL --retry 3 -o "$name.tar.gz.sha256" "$base/$name.tar.gz.sha256"; \
     sha256sum -c "$name.tar.gz.sha256"; \

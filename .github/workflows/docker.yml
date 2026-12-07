@@ -93,6 +93,7 @@ jobs:
           docker buildx build \
             --platform linux/amd64,linux/arm64 \
             --build-arg "WEAVON_VERSION=$TAG" \
+            --build-arg "WEAVON_REPO=$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             "${tags[@]}" \
             --push \
