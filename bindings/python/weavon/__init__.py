@@ -46,7 +46,7 @@ try:
 except ImportError:
     _native_mod = None
 
-__version__ = "0.3.0"
+__version__ = "0.3.1-tiff.1"
 
 __all__ = [
     "__version__",
