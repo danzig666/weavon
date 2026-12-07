@@ -3,6 +3,19 @@
 This file records each notable change to Weavon. The version numbers follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Embedded PDF engine
+
+- A TIFF image with more than an eighth of its rows without data falls back
+  to the alt text with `W_PDF_IMAGE_FALLBACK` instead of showing a mostly
+  blank image, and the TIFF decoder checks the size of its source data
+  against the decoding budget of the image before it decodes. A small file
+  that only claims a large image now stops early.
+- Read the colors of a TIFF palette image whose color map has more entries
+  than its bit depth needs, as tifffile writes for 4-bit images, the way
+  Pillow reads them.
+
 ## [0.3.1-tiff.1] - 2026-12-07
 
 A prerelease of the fork danzig666/weavon.

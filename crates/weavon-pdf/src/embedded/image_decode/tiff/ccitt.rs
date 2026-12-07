@@ -378,7 +378,9 @@ impl<'a> Decoder<'a> {
 
     /// Writes the next row as packed 1-bit samples into `out`, which holds
     /// at least `width.div_ceil(8)` bytes.
-    pub(super) fn read_row(&mut self, out: &mut [u8]) -> Result<(), Failure> {
+    /// Reads the next row into `out`. Returns `false` when the data ended
+    /// or broke before the row, which is then white.
+    pub(super) fn read_row(&mut self, out: &mut [u8]) -> Result<bool, Failure> {
         self.current.clear();
         if !self.ended && self.decode_row().is_err() {
             // A damaged or short strip keeps the rows before the damage,
@@ -389,7 +391,7 @@ impl<'a> Decoder<'a> {
         self.rows += 1;
         self.render(out);
         std::mem::swap(&mut self.reference, &mut self.current);
-        Ok(())
+        Ok(!self.ended)
     }
 
     fn render(&self, out: &mut [u8]) {

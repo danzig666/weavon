@@ -1,7 +1,8 @@
 //! TIFF decoder for the first image of a TIFF file.
 //!
-//! It reads what the Windows imaging codec (and so Microsoft Office) reads:
-//! both byte orders; strips and tiles; chunky and planar samples;
+//! It reads the TIFF variants that the Windows imaging codec reads, which
+//! cover the TIFF images that Word files usually hold: both byte orders;
+//! strips and tiles; chunky and planar samples;
 //! uncompressed, LZW, Deflate, PackBits, CCITT (Modified Huffman, T.4 and
 //! T.6) and JPEG compression; the horizontal and floating-point
 //! predictors; bilevel, grey, palette, RGB and CMYK images with 1 to 16
@@ -16,7 +17,7 @@
 use flate2::read::ZlibDecoder;
 use weavon_core::Context;
 
-use super::super::image::{ColorSpace, Failure, MAX_IMAGE_BYTES, skip};
+use super::super::image::{ColorSpace, Failure, skip};
 use super::jpeg::decode_jpeg;
 use super::scale::{RowScaler, target_dimensions};
 
@@ -56,6 +57,12 @@ const JPEG_TABLES: u16 = 347;
 const MAX_SAMPLES: usize = 16;
 /// The most rows between two deadline checks.
 const DEADLINE_ROWS: usize = 64;
+/// The decoder stops when more than one row in this many, plus
+/// [`MISSING_ROWS_SLACK`], has no data.
+const MISSING_ROWS_DIVISOR: usize = 8;
+/// Rows without data that every image may have, such as a last strip that
+/// a writer cut short.
+const MISSING_ROWS_SLACK: usize = 16;
 
 /// Returns `true` for the header of a classic TIFF file in either byte
 /// order. BigTIFF files have a different version number.
@@ -70,14 +77,17 @@ pub(in super::super) fn is_bigtiff(bytes: &[u8]) -> bool {
 
 /// Decodes the first image of a TIFF file. Returns the image, scaled down
 /// to fit `max_bytes` when needed, and the original width and height.
+/// Before it decodes, it passes the bytes the decode reads and writes to
+/// `check`, which can refuse them.
 pub(in super::super) fn decode_tiff(
     bytes: &[u8],
     context: &Context,
     max_bytes: usize,
+    check: &dyn Fn(usize) -> Result<(), Failure>,
 ) -> Result<(DecodedImage, u32, u32), Failure> {
     let ifd = Ifd::first(bytes)?;
     let layout = Layout::new(&ifd)?;
-    let decoded = decode_layout(&layout, context, max_bytes)?;
+    let decoded = decode_layout(&layout, context, max_bytes, check)?;
     Ok((decoded, layout.width, layout.height))
 }
 
@@ -154,7 +164,7 @@ impl<'a> Ifd<'a> {
         };
         let mut entries = Vec::with_capacity(usize::from(count));
         for index in 0..usize::from(count) {
-            let at = offset + 2 + index * 12;
+            let at = offset.saturating_add(2 + index * 12);
             let (Some(tag), Some(kind), Some(n)) = (
                 order.u16(bytes, at),
                 order.u16(bytes, at + 2),
@@ -454,7 +464,12 @@ impl<'a> Layout<'a> {
         let across = width.div_ceil(chunk_width) as usize;
         let down = height.div_ceil(chunk_height) as usize;
         let planes = if planar { samples } else { 1 };
-        let chunks = across * down * planes;
+        let Some(chunks) = across
+            .checked_mul(down)
+            .and_then(|chunks| chunks.checked_mul(planes))
+        else {
+            return skip("the TIFF image has too many strips or tiles");
+        };
 
         let Some(offsets) = ifd.ints(offsets_tag) else {
             return skip("the TIFF image has no strip or tile offsets");
@@ -603,12 +618,33 @@ fn decode_layout(
     layout: &Layout<'_>,
     context: &Context,
     max_bytes: usize,
+    check: &dyn Fn(usize) -> Result<(), Failure>,
 ) -> Result<DecodedImage, Failure> {
     let (width, height) = (layout.width, layout.height);
     let jpeg = layout.compression == Compression::Jpeg;
     let invert_jpeg = jpeg && layout.photometric == Photometric::WhiteIsZero;
     let color = layout.photometric.output();
     let channels = if color == ColorSpace::Gray { 1 } else { 3 };
+    let has_alpha = layout.alpha.is_some();
+
+    // The work: every decompressed sample (JPEG data decodes to 8-bit
+    // pixels), then the image at its full size, or the largest size that
+    // the decoder scales it to.
+    let pixels = (width as usize).saturating_mul(height as usize);
+    let source = if jpeg {
+        pixels.saturating_mul(channels)
+    } else {
+        let planes = if layout.planar { layout.samples } else { 1 };
+        layout
+            .row_bytes()
+            .saturating_mul(layout.across)
+            .saturating_mul(planes)
+            .saturating_mul(height as usize)
+    };
+    let output = pixels
+        .saturating_mul(channels + usize::from(has_alpha))
+        .min(max_bytes);
+    check(source.saturating_add(output))?;
 
     // One JPEG chunk that covers the image is the whole image: the JPEG
     // decoder scales it itself.
@@ -624,7 +660,6 @@ fn decode_layout(
         return Ok(decoded);
     }
 
-    let has_alpha = layout.alpha.is_some();
     let (dst_w, dst_h) = target_dimensions(width, height, channels, has_alpha, max_bytes)?;
     let mut sink = RowScaler::new(width, height, dst_w, dst_h, channels, has_alpha);
 
@@ -653,11 +688,7 @@ fn decode_layout(
     let peak = [Some(sink.bytes()), jpeg_band, row_buffers, sources]
         .into_iter()
         .try_fold(0usize, |sum, part| sum.checked_add(part?));
-    let max_peak = source_decode_budget(max_bytes);
-    if peak.is_none_or(|peak| peak > max_peak) && max_bytes < MAX_IMAGE_BYTES {
-        return skip("the other images of the document use up its image memory budget");
-    }
-    check_source_budget(peak, max_peak)?;
+    check_source_budget(peak, source_decode_budget(max_bytes))?;
 
     let mut samples = vec![0u8; w * layout.samples.max(channels)];
     let mut pixels = vec![0u8; w * channels];
@@ -665,6 +696,12 @@ fn decode_layout(
     let mut raw = vec![0u8; layout.row_bytes()];
     let mut scratch = Vec::new();
     let reverse = layout.lsb_first && !jpeg;
+    // Rows whose data ends early read as zero, as most readers show the
+    // part of a damaged file that they can decode. When too many rows have
+    // no data, the file is broken (or a small file that claims a large
+    // image), and the decoder stops instead of drawing a blank image.
+    let max_missing = height as usize / MISSING_ROWS_DIVISOR + MISSING_ROWS_SLACK;
+    let mut missing = 0usize;
 
     for band in 0..layout.down {
         let y0 = band * layout.chunk_height as usize;
@@ -711,6 +748,7 @@ fn decode_layout(
             if (y0 + row).is_multiple_of(DEADLINE_ROWS) {
                 context.check_deadline()?;
             }
+            let mut complete = true;
             for (plane, column, source) in &mut sources {
                 let x0 = *column * layout.chunk_width as usize;
                 let cw = (layout.chunk_width as usize).min(w - x0);
@@ -718,12 +756,12 @@ fn decode_layout(
                     if let Rows::Decoded { row, .. } = source {
                         raw.resize(*row, 0);
                     }
-                    source.read_row(&mut raw)?;
+                    complete &= source.read_row(&mut raw)?;
                     samples[x0 * channels..(x0 + cw) * channels]
                         .copy_from_slice(&raw[..cw * channels]);
                     continue;
                 }
-                source.read_row(&mut raw)?;
+                complete &= source.read_row(&mut raw)?;
                 undo_predictor(layout, &mut raw, &mut scratch);
                 unpack(
                     layout,
@@ -742,6 +780,12 @@ fn decode_layout(
                 convert(layout, &samples, &mut pixels, &mut alphas);
             }
             sink.push_row(&pixels, has_alpha.then_some(&alphas[..]));
+            if !complete {
+                missing += 1;
+                if missing > max_missing {
+                    return skip("the TIFF image data ends early: many of its rows are missing");
+                }
+            }
         }
     }
     let (color_bytes, alpha) = sink.finish();
@@ -876,7 +920,10 @@ fn convert(layout: &Layout<'_>, samples: &[u8], pixels: &mut [u8], alphas: &mut 
     } else {
         3
     };
-    let map_len = 1usize << layout.bits.min(8);
+    // The red, green and blue tables each fill a third of the color map. A
+    // map can be longer than the 2^bits entries it needs: tifffile writes
+    // 256 entries for 4-bit images, and Pillow reads the thirds as well.
+    let map_len = layout.color_map.as_ref().map_or(0, |map| map.len() / 3);
     for (x, pixel) in pixels.chunks_exact_mut(channels).enumerate() {
         let s = &samples[x * spp..(x + 1) * spp];
         match layout.photometric {

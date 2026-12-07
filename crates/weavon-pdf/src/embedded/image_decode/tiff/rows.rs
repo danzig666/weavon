@@ -20,17 +20,20 @@ pub(super) enum Rows<'a> {
 }
 
 impl Rows<'_> {
-    pub(super) fn read_row(&mut self, out: &mut [u8]) -> Result<(), Failure> {
+    /// Reads the next row into `out`. Returns `false` when the data of the
+    /// chunk ended before the row did, and the rest of the row is zero.
+    pub(super) fn read_row(&mut self, out: &mut [u8]) -> Result<bool, Failure> {
         match self {
             Rows::Bytes(rows) => rows.read_row(out),
             Rows::Ccitt(decoder) => decoder.read_row(out),
             Rows::Decoded { data, row, pos } => {
                 let len = (*row).min(out.len());
                 let src = data.get(*pos..*pos + len).unwrap_or(&[]);
+                let complete = src.len() == len;
                 out[..src.len()].copy_from_slice(src);
                 out[src.len()..].fill(0);
                 *pos += *row;
-                Ok(())
+                Ok(complete)
             }
         }
     }
@@ -47,7 +50,7 @@ pub(super) enum ByteRows<'a> {
 }
 
 impl ByteRows<'_> {
-    fn read_row(&mut self, out: &mut [u8]) -> Result<(), Failure> {
+    fn read_row(&mut self, out: &mut [u8]) -> Result<bool, Failure> {
         let filled = match self {
             ByteRows::Raw(data) => {
                 let len = out.len().min(data.len());
@@ -69,7 +72,7 @@ impl ByteRows<'_> {
             ByteRows::Lzw(lzw) => lzw.read(out)?,
         };
         out[filled..].fill(0);
-        Ok(())
+        Ok(filled == out.len())
     }
 }
 

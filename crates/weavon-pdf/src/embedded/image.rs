@@ -707,7 +707,8 @@ fn decode(
         return decoded(image, orig_w, orig_h, 0);
     }
     if image_decode::is_tiff(&bytes) || image_decode::is_bigtiff(&bytes) {
-        let (image, orig_w, orig_h) = image_decode::decode_tiff(&bytes, context, max_bytes)?;
+        let (image, orig_w, orig_h) =
+            image_decode::decode_tiff(&bytes, context, max_bytes, &|cost| budget.check(cost))?;
         // The TIFF decoder reads every source pixel, also when it scales
         // the image down: count the source size.
         let channels = if image.color_space == ColorSpace::Gray {

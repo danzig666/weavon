@@ -28,7 +28,7 @@ fn compare_dir(dir: &Path) -> (Vec<String>, Vec<String>) {
     for path in paths {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let bytes = std::fs::read(&path).unwrap();
-        let decoded = match decode_tiff(&bytes, &ctx, 32 << 20) {
+        let decoded = match decode_tiff(&bytes, &ctx, 32 << 20, &|_| Ok(())) {
             Ok((decoded, _, _)) => decoded,
             Err(err) => {
                 skipped.push(format!(
@@ -120,7 +120,7 @@ fn build(entries: &[(u16, u16, u32, u32)], tail: &[u8]) -> Vec<u8> {
 }
 
 fn reason(bytes: &[u8]) -> String {
-    match decode_tiff(bytes, &Context::pure(), 32 << 20) {
+    match decode_tiff(bytes, &Context::pure(), 32 << 20, &|_| Ok(())) {
         Ok(_) => "decoded".to_owned(),
         Err(err) => err.skip_reason().unwrap_or("stopped").to_owned(),
     }
@@ -182,6 +182,53 @@ fn short_or_missing_strip_data_reads_as_zero() {
     assert_eq!(reason(&build(&lzw, &[0xFF; 16])), "decoded");
 }
 
+#[test]
+fn mostly_missing_strip_data_stops_the_decoder() {
+    // A 64 x 200 grey image in 8-row strips. The strips whose offset is past
+    // the end of the file have no data.
+    let image = |strips_with_data: u32| {
+        let strips = 25u32;
+        let ifd_len = 2 + 9 * 12 + 4;
+        let offsets_at = 8 + ifd_len;
+        let counts_at = offsets_at + strips * 4;
+        let data_at = counts_at + strips * 4;
+        let entries = [
+            (256, 4, 1, 64),
+            (257, 4, 1, 200),
+            (258, 3, 1, 8),
+            (259, 3, 1, 1),
+            (262, 3, 1, 1),
+            (273, 4, strips, offsets_at),
+            (277, 3, 1, 1),
+            (278, 4, 1, 8),
+            (279, 4, strips, counts_at),
+        ];
+        let mut tail = Vec::new();
+        for strip in 0..strips {
+            let offset = if strip < strips_with_data {
+                data_at + strip * 512
+            } else {
+                1_000_000
+            };
+            tail.extend(offset.to_le_bytes());
+        }
+        for _ in 0..strips {
+            tail.extend(512u32.to_le_bytes());
+        }
+        tail.resize(tail.len() + strips_with_data as usize * 512, 0x80);
+        build(&entries, &tail)
+    };
+    // 2 strips (16 rows) missing: within the 200 / 8 + 16 rows allowed.
+    assert_eq!(reason(&image(23)), "decoded");
+    // 6 strips (48 rows) missing: too many.
+    assert!(
+        reason(&image(19)).contains("ends early"),
+        "{}",
+        reason(&image(19))
+    );
+    assert!(reason(&image(0)).contains("ends early"));
+}
+
 /// Mutates each fixture many times: the decoder must never panic.
 #[test]
 fn survives_mutated_fixtures() {
@@ -224,7 +271,7 @@ fn survives_mutated_fixtures() {
             {
                 continue;
             }
-            let _ = decode_tiff(&bytes, &ctx, 1 << 20);
+            let _ = decode_tiff(&bytes, &ctx, 1 << 20, &|_| Ok(()));
         }
     }
 }

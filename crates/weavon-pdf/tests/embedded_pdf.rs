@@ -2729,17 +2729,28 @@ fn decompression_bomb_falls_back_before_decoding() {
     );
 }
 
-/// A CCITT G4 fax TIFF that claims `side` x `side` pixels and has no strip
-/// data: the decoder reads every row as white.
-fn fax_claim(side: u32) -> Vec<u8> {
+/// A CCITT G4 fax TIFF of `side` x `side` pixels. With `white` its data
+/// codes every row as white, one bit a row; without it the file has no
+/// strip data at all.
+fn fax_claim(side: u32, white: bool) -> Vec<u8> {
+    let data = if white {
+        vec![0xFF; side.div_ceil(8) as usize]
+    } else {
+        Vec::new()
+    };
     let entries: [(u16, u16, u32, u32); 7] = [
         (256, 4, 1, side),
         (257, 4, 1, side),
         (258, 3, 1, 1),
         (259, 3, 1, 4),
         (262, 3, 1, 0),
-        (273, 4, 1, 1_000_000),
-        (279, 4, 1, 16),
+        (
+            273,
+            4,
+            1,
+            if white { 8 + 2 + 7 * 12 + 4 } else { 1_000_000 },
+        ),
+        (279, 4, 1, data.len().max(16) as u32),
     ];
     let mut file = b"II*\x00\x08\x00\x00\x00".to_vec();
     file.extend((entries.len() as u16).to_le_bytes());
@@ -2750,17 +2761,26 @@ fn fax_claim(side: u32) -> Vec<u8> {
         file.extend(value.to_le_bytes());
     }
     file.extend([0; 4]);
+    file.extend(data);
     file
 }
 
 #[test]
 fn tiny_tiffs_that_claim_huge_images_finish_quickly() {
-    // A 100-byte fax file decodes as a white page. The first claims 16
-    // million pixels and is decoded; the second claims 900 million, more
-    // than the header check lets through from a small file, and stops
-    // before decoding.
-    for (side, embeds) in [(4_000, true), (30_000, false)] {
-        let file = fax_claim(side);
+    // A 4000 x 4000 white fax page of 600 bytes decodes. The same page with
+    // no data, and an 8000 x 8000 one, stop when an eighth of their rows
+    // turn out to have no data. A 30000 x 30000 one claims more than the
+    // header check lets through from a small file and stops before
+    // decoding.
+    let cases = [
+        (4_000, true, None),
+        (4_000, false, Some("ends early")),
+        (8_000, false, Some("ends early")),
+        (30_000, false, Some("decompression bomb")),
+    ];
+    for (side, white, refused) in cases {
+        let file = fax_claim(side, white);
+        assert!(file.len() < 1000, "{} bytes", file.len());
         let mut context = media_context(&[("claim.tif", &file)]);
         let started = Instant::now();
         let pdf = render_with(
@@ -2772,10 +2792,10 @@ fn tiny_tiffs_that_claim_huge_images_finish_quickly() {
         );
         let elapsed = started.elapsed();
         assert!(elapsed.as_secs() < 5, "{side}: {elapsed:?}");
-        assert_eq!(!image_objects(&pdf).is_empty(), embeds, "{side}");
-        if !embeds {
+        assert_eq!(image_objects(&pdf).is_empty(), refused.is_some(), "{side}");
+        if let Some(refused) = refused {
             let message = &context.diagnostics()[0].message;
-            assert!(message.contains("decompression bomb"), "{message}");
+            assert!(message.contains(refused), "{side}: {message}");
         }
     }
 }
