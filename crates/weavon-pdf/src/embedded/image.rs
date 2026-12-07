@@ -27,18 +27,52 @@ use super::page_import::ImportedPage;
 
 /// The largest width or height of an image, in pixels.
 pub(super) const MAX_DIMENSION: u32 = 8192;
-/// The largest decoded buffer of one PNG image, in bytes.
-pub(super) const MAX_IMAGE_BYTES: usize = 32 << 20;
-/// The largest sum of the decoded bytes of all images of one document.
-pub(super) const MAX_DOCUMENT_BYTES: usize = 64 << 20;
+/// The largest decoded size of one image, colour and alpha, in bytes. A
+/// larger image is scaled down to fit. 128 MiB holds an A4 page scanned at
+/// 600 dpi in RGB (104 MB), a 4813 x 5274 RGB map (76 MB) or an A3 page at
+/// 300 dpi in RGBA (70 MB) at full resolution. Only an image of more than
+/// about 45 million RGB pixels is scaled down.
+pub(super) const MAX_IMAGE_BYTES: usize = 128 << 20;
 /// The largest number of different images in one document.
 pub(super) const MAX_IMAGES: usize = 256;
 /// The largest number of image sources that one document can try to load.
 /// A failed source counts too, so many broken images cannot repeat the work.
 pub(super) const MAX_ATTEMPTS: usize = 4 * MAX_IMAGES;
-/// The largest sum of the decoded bytes that one document can try to use.
-/// A PNG image that fails after its header check counts too.
-pub(super) const MAX_DECODE_WORK: usize = 4 * MAX_DOCUMENT_BYTES;
+
+// The document limits grow with the size of the image files, so an honest
+// document with many large images converts at full resolution, while a
+// small file that claims a huge image (a decompression bomb) stops early.
+// Memory is not the concern here: each image is packed and its decoded
+// buffers freed before the next one loads, and the per-decode limits in
+// `image_decode` bound the peak.
+
+/// The image data that every document may store in the PDF, in bytes.
+pub(super) const STORED_FLOOR: usize = 256 << 20;
+/// How many times the size of the image files the document may store
+/// beyond [`STORED_FLOOR`]. Stored data is the zlib-packed samples and
+/// alpha, or the JPEG bytes. It is close to the file size for PNG, LZW TIFF
+/// and JPEG, and up to about ten times for lossy WebP and CCITT fax images,
+/// which store as 8-bit samples.
+pub(super) const STORED_PER_INPUT: usize = 16;
+/// The decoding work that every document may do, in decoded bytes. A
+/// document of small files can decode this much: about a second of work in
+/// a release build.
+pub(super) const WORK_FLOOR: usize = 512 << 20;
+/// How many times the size of the image files the document may decode
+/// beyond [`WORK_FLOOR`]. Real images decode to 3 to 100 times their file
+/// size (PNG screenshots of flat colour reach a few hundred, which the
+/// floors cover); a decompression bomb decodes to thousands of times.
+pub(super) const WORK_PER_INPUT: usize = 128;
+/// The decoding work that one image may always do, whatever its file size:
+/// enough for any image that fits [`MAX_IMAGE_BYTES`] at full size, so an
+/// image that is not scaled down is never taken for a bomb. The most work
+/// such an image needs is a 16-bit PNG: twice its size in raw scanlines,
+/// one filter byte for each of them, and the image itself. Flat images need
+/// it from little data: a blank A4 page at 600 dpi in RGB is a 120 KB PNG
+/// that decodes 209 MB. Beyond it, an image may decode [`WORK_PER_INPUT`]
+/// times its file size. The store checks the pixel count in the image header
+/// against this before any decoding, and the PNG decoder its scanline size.
+pub(super) const IMAGE_WORK_FLOOR: usize = 3 * MAX_IMAGE_BYTES + (1 << 20);
 /// The largest width or height of an image on the page, in points. It is
 /// the largest page side.
 pub(super) const MAX_POINTS: f64 = 14_400.0;
@@ -113,6 +147,14 @@ pub(super) enum Form {
 }
 
 impl Image {
+    /// The bytes that the image stores in the PDF: its stream data and its
+    /// soft mask.
+    fn stored_bytes(&self) -> usize {
+        self.data
+            .len()
+            .saturating_add(self.alpha.as_ref().map_or(0, Vec::len))
+    }
+
     /// Returns an image that is a form XObject.
     fn form(form: Form, natural: (f64, f64)) -> Self {
         Image {
@@ -212,29 +254,64 @@ fn fetch_fail<T>(
     })))
 }
 
-/// The decoded bytes that one more image can use.
+/// The decoding work, in decoded bytes, that one more image may do.
 #[derive(Clone, Copy)]
 struct Budget {
-    /// The bytes that are left of [`MAX_DOCUMENT_BYTES`].
-    document: usize,
-    /// The bytes that are left of [`MAX_DECODE_WORK`].
     work: usize,
+    /// Which limit sets `work`, for the message.
+    limit: WorkLimit,
+}
+
+#[derive(Clone, Copy)]
+enum WorkLimit {
+    /// The allowance of the image itself, from the size of its file.
+    Image { file: usize },
+    /// What is left of the work limit of the document.
+    Document { cap: usize },
 }
 
 impl Budget {
-    fn check(self, cost: usize) -> std::result::Result<(), Failure> {
-        if cost > self.document {
-            return skip(format!(
-                "the images of the document need more than {MAX_DOCUMENT_BYTES} bytes"
-            ));
+    /// Returns the budget of an image of `file` bytes when the document has
+    /// `left` bytes of work left of `cap`.
+    fn new(file: usize, left: usize, cap: usize) -> Self {
+        let allowance = IMAGE_WORK_FLOOR.max(file.saturating_mul(WORK_PER_INPUT));
+        if allowance <= left {
+            Budget {
+                work: allowance,
+                limit: WorkLimit::Image { file },
+            }
+        } else {
+            Budget {
+                work: left,
+                limit: WorkLimit::Document { cap },
+            }
         }
+    }
+
+    fn check(self, cost: usize) -> std::result::Result<(), Failure> {
         if cost > self.work {
-            return skip(format!(
-                "the images of the document tried to decode more than {MAX_DECODE_WORK} bytes"
-            ));
+            return Err(self.exceeded());
         }
         Ok(())
     }
+
+    #[cold]
+    fn exceeded(self) -> Failure {
+        skip_str(match self.limit {
+            WorkLimit::Image { file } => format!(
+                "decoding the image needs more than {} bytes, more than {WORK_PER_INPUT} times its {file}-byte file, so it looks like a decompression bomb",
+                self.work
+            ),
+            WorkLimit::Document { cap } => format!(
+                "the images of the document need more than {cap} bytes of decoding, more than {WORK_PER_INPUT} times the size of their files"
+            ),
+        })
+    }
+}
+
+/// Returns `floor` or `per_input` times `input`, the larger.
+fn input_cap(floor: usize, per_input: usize, input: usize) -> usize {
+    floor.max(input.saturating_mul(per_input))
 }
 
 /// Cached outcome of compiling and importing one LaTeX fragment: either
@@ -251,10 +328,12 @@ pub(super) struct ImageStore {
     /// Cached LaTeX fragment imports keyed by `(preamble, source)` digest so
     /// multi-pass layout reuses imported pages without double-counting slots.
     by_fragment: Vec<(String, FragmentCacheEntry)>,
-    /// The decoded bytes of the images in `images`.
-    decoded: usize,
-    /// The decoded bytes of all PNG images that passed the header check,
-    /// also the images that failed after it.
+    /// The bytes of the image files that the store loaded.
+    input: usize,
+    /// The bytes that the images in `images` store in the PDF.
+    stored: usize,
+    /// The decoded bytes of all images, also the images that failed. An
+    /// image that fails counts at least its pixel count from its header.
     work: usize,
     /// The number of sources that the store tried to load.
     attempts: usize,
@@ -396,13 +475,10 @@ impl ImageStore {
         if self.images.len() >= MAX_IMAGES {
             return skip(format!("the document has more than {MAX_IMAGES} images"));
         }
+        self.input = self.input.saturating_add(bytes.len());
         if is_svg(&bytes, trimmed, &mime) {
             let cost = bytes.len();
-            if cost > MAX_DOCUMENT_BYTES.saturating_sub(self.decoded) {
-                return skip(format!(
-                    "the images of the document need more than {MAX_DOCUMENT_BYTES} bytes"
-                ));
-            }
+            self.check_stored(cost)?;
             let limits = SvgLimits {
                 max_bytes: usize::try_from(limit).unwrap_or(usize::MAX),
                 ..SvgLimits::default()
@@ -440,7 +516,7 @@ impl ImageStore {
                 (w * 0.75).clamp(MIN_POINTS, MAX_POINTS),
                 (h * 0.75).clamp(MIN_POINTS, MAX_POINTS),
             );
-            self.decoded = self.decoded.saturating_add(cost);
+            self.stored = self.stored.saturating_add(cost);
             self.images.push(Image::form(
                 Form::Svg {
                     scene: Box::new(scene),
@@ -452,16 +528,42 @@ impl ImageStore {
             self.by_digest.insert(digest, index);
             return Ok(index);
         }
-        let budget = Budget {
-            document: MAX_DOCUMENT_BYTES.saturating_sub(self.decoded),
-            work: MAX_DECODE_WORK.saturating_sub(self.work),
-        };
-        let (image, cost) = decode(bytes, self.pdfa, context, budget, &mut self.work)?;
-        self.decoded = self.decoded.saturating_add(cost);
+        let work_cap = input_cap(WORK_FLOOR, WORK_PER_INPUT, self.input);
+        let budget = Budget::new(bytes.len(), work_cap.saturating_sub(self.work), work_cap);
+        // The header gives the pixel count before any decoding: each pixel
+        // is decoded to at least one byte and written out as at least one
+        // more, so a file that claims more pixels than its budget allows
+        // stops here, before the decoder spends any time on it.
+        let planned = image_size(&bytes, 72).map_or(0, |size| {
+            (size.width as usize)
+                .saturating_mul(size.height as usize)
+                .saturating_mul(2)
+        });
+        if planned > budget.work {
+            self.work = self.work.saturating_add(budget.work);
+            return Err(budget.exceeded());
+        }
+        let mut used = 0usize;
+        let decoded = decode(bytes, self.pdfa, context, budget, &mut used);
+        self.work = self.work.saturating_add(used.max(planned));
+        let image = decoded?;
+        self.check_stored(image.stored_bytes())?;
+        self.stored = self.stored.saturating_add(image.stored_bytes());
         self.images.push(image);
         let index = self.images.len() - 1;
         self.by_digest.insert(digest, index);
         Ok(index)
+    }
+
+    /// Checks that `cost` more stored bytes fit the document.
+    fn check_stored(&self, cost: usize) -> std::result::Result<(), Failure> {
+        let cap = input_cap(STORED_FLOOR, STORED_PER_INPUT, self.input);
+        if self.stored.saturating_add(cost) > cap {
+            return skip(format!(
+                "the images of the document need more than {cap} bytes in the PDF, more than {STORED_PER_INPUT} times the size of their files"
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn get(&self, index: usize) -> &Image {
@@ -506,6 +608,8 @@ impl ImageStore {
     }
 }
 
+/// Packs decoded samples for the PDF. Returns the image and its decoded
+/// size, which counts as decoding work.
 fn pack_decoded(
     decoded: DecodedImage,
     orig_width: u32,
@@ -536,29 +640,34 @@ fn pack_decoded(
     Ok((image, cost))
 }
 
-/// Decodes JPEG, PNG, GIF, WebP, or TIFF bytes. Returns the image and the bytes that
-/// count against the document budget.
+/// Decodes JPEG, PNG, GIF, WebP, or TIFF bytes at full resolution, unless
+/// the image is larger than [`MAX_IMAGE_BYTES`] or [`MAX_DIMENSION`]. Adds
+/// the decoded bytes, the decoding work, to `work`.
 fn decode(
     bytes: Vec<u8>,
     pdfa: bool,
     context: &Context,
     budget: Budget,
     work: &mut usize,
-) -> std::result::Result<(Image, usize), Failure> {
+) -> std::result::Result<Image, Failure> {
+    // Each decoded image is packed and its buffers freed before the next
+    // image loads, so every image may use the whole per-image limit.
+    let max_bytes = MAX_IMAGE_BYTES;
+    let mut decoded = |decoded: DecodedImage, orig_w: u32, orig_h: u32, source: usize| {
+        let (packed, cost) = pack_decoded(decoded, orig_w, orig_h, &bytes, context)?;
+        let cost = cost.max(source);
+        *work = work.saturating_add(cost);
+        budget.check(cost)?;
+        Ok(packed)
+    };
     if bytes.starts_with(&[0xFF, 0xD8]) {
         let mut image = parse_jpeg(&bytes)?;
         let oversized = image.width > MAX_DIMENSION || image.height > MAX_DIMENSION;
         let convert_cmyk = pdfa && image.color == ColorSpace::Cmyk;
         if convert_cmyk || oversized {
             let (orig_w, orig_h) = (image.width, image.height);
-            let max_bytes = budget.document.min(budget.work).min(MAX_IMAGE_BYTES);
             match image_decode::decode_jpeg(&bytes, context, max_bytes) {
-                Ok(decoded) => {
-                    let (packed, cost) = pack_decoded(decoded, orig_w, orig_h, &bytes, context)?;
-                    *work = work.saturating_add(cost);
-                    budget.check(cost)?;
-                    return Ok((packed, cost));
-                }
+                Ok(image) => return decoded(image, orig_w, orig_h, 0),
                 Err(err) => {
                     if matches!(*err.0, FailureKind::Stop(_)) {
                         return Err(err);
@@ -575,46 +684,42 @@ fn decode(
                 }
             }
         }
-        let cost = bytes.len();
-        budget.check(cost)?;
         image.natural = natural_size(&bytes, image.width, image.height);
         image.data = bytes;
-        return Ok((image, cost));
+        return Ok(image);
     }
     if bytes.starts_with(PNG_SIGNATURE) {
-        let (mut image, cost, orig_w, orig_h) = decode_png(&bytes, context, budget, work)?;
-        budget.check(cost)?;
+        let (mut image, orig_w, orig_h) = decode_png(&bytes, context, budget, work)?;
         image.natural = natural_size(&bytes, orig_w, orig_h);
-        return Ok((image, cost));
+        return Ok(image);
     }
     if image_decode::is_gif(&bytes) {
-        let max_bytes = budget.document.min(budget.work).min(MAX_IMAGE_BYTES);
-        let decoded = image_decode::decode_gif(&bytes, context, max_bytes)?;
+        let image = image_decode::decode_gif(&bytes, context, max_bytes)?;
         let (orig_w, orig_h) = (
             u32::from(u16::from_le_bytes([bytes[6], bytes[7]])),
             u32::from(u16::from_le_bytes([bytes[8], bytes[9]])),
         );
-        let (packed, cost) = pack_decoded(decoded, orig_w, orig_h, &bytes, context)?;
-        *work = work.saturating_add(cost);
-        budget.check(cost)?;
-        return Ok((packed, cost));
+        return decoded(image, orig_w, orig_h, 0);
     }
     if image_decode::is_webp(&bytes) {
-        let max_bytes = budget.document.min(budget.work).min(MAX_IMAGE_BYTES);
-        let decoded = image_decode::decode_webp(&bytes, context, max_bytes)?;
-        let (orig_w, orig_h) = (decoded.width, decoded.height);
-        let (packed, cost) = pack_decoded(decoded, orig_w, orig_h, &bytes, context)?;
-        *work = work.saturating_add(cost);
-        budget.check(cost)?;
-        return Ok((packed, cost));
+        let image = image_decode::decode_webp(&bytes, context, max_bytes)?;
+        let (orig_w, orig_h) = (image.width, image.height);
+        return decoded(image, orig_w, orig_h, 0);
     }
     if image_decode::is_tiff(&bytes) || image_decode::is_bigtiff(&bytes) {
-        let max_bytes = budget.document.min(budget.work).min(MAX_IMAGE_BYTES);
-        let (decoded, orig_w, orig_h) = image_decode::decode_tiff(&bytes, context, max_bytes)?;
-        let (packed, cost) = pack_decoded(decoded, orig_w, orig_h, &bytes, context)?;
-        *work = work.saturating_add(cost);
-        budget.check(cost)?;
-        return Ok((packed, cost));
+        let (image, orig_w, orig_h) = image_decode::decode_tiff(&bytes, context, max_bytes)?;
+        // The TIFF decoder reads every source pixel, also when it scales
+        // the image down: count the source size.
+        let channels = if image.color_space == ColorSpace::Gray {
+            1
+        } else {
+            3
+        };
+        let per_pixel = channels + usize::from(image.alpha.is_some());
+        let source = (orig_w as usize)
+            .saturating_mul(orig_h as usize)
+            .saturating_mul(per_pixel);
+        return decoded(image, orig_w, orig_h, source);
     }
     skip("the image is not a JPEG, PNG, GIF, WebP, or TIFF file")
 }
@@ -820,8 +925,6 @@ struct PngLayout {
     has_alpha: bool,
     color_len: usize,
     alpha_len: usize,
-    /// Bytes counted against the document budget.
-    cost: usize,
     /// Bytes counted against cumulative decode work budget.
     work_cost: usize,
 }
@@ -868,11 +971,7 @@ impl PngLayout {
             }
             total
         };
-        if raw_len > MAX_DECODE_WORK {
-            return skip(format!(
-                "the decoded image needs more than {MAX_DECODE_WORK} bytes"
-            ));
-        }
+        budget.check(raw_len)?;
         let out_channels = if matches!(header.color_type, 2 | 3 | 6) {
             3
         } else {
@@ -881,9 +980,9 @@ impl PngLayout {
         let has_alpha = matches!(header.color_type, 4 | 6) || transparency;
         let downscale_cap = if header.interlace == 1 {
             // Interlaced downscaling uses u64 accumulators (8x bytes per channel + count).
-            budget.document.min(MAX_IMAGE_BYTES / 10)
+            MAX_IMAGE_BYTES / 10
         } else {
-            budget.document.min(MAX_IMAGE_BYTES)
+            MAX_IMAGE_BYTES
         };
         let (dst_w, dst_h) = target_dimensions(
             header.width,
@@ -899,12 +998,7 @@ impl PngLayout {
         let alpha_len = if has_alpha { out_pixels } else { 0 };
         let cost = color_len.checked_add(alpha_len).ok_or_else(too_large)?;
         let work_cost = cost.saturating_add(raw_len);
-        budget.check(cost)?;
-        if work_cost > budget.work {
-            return skip(format!(
-                "the images of the document tried to decode more than {MAX_DECODE_WORK} bytes"
-            ));
-        }
+        budget.check(work_cost)?;
         Ok(PngLayout {
             raw_len,
             dst_w,
@@ -913,7 +1007,6 @@ impl PngLayout {
             has_alpha,
             color_len,
             alpha_len,
-            cost,
             work_cost,
         })
     }
@@ -964,7 +1057,7 @@ fn decode_png(
     context: &Context,
     budget: Budget,
     work: &mut usize,
-) -> std::result::Result<(Image, usize, u32, u32), Failure> {
+) -> std::result::Result<(Image, u32, u32), Failure> {
     let (kind, data, mut pos) = png_chunk(bytes, PNG_SIGNATURE.len())?;
     if kind != b"IHDR" {
         return skip("the PNG file does not start with a header chunk");
@@ -1037,7 +1130,6 @@ fn decode_png(
         has_alpha,
         color_len,
         alpha_len,
-        cost,
         ..
     } = layout;
     let width = header.width as usize;
@@ -1334,7 +1426,7 @@ fn decode_png(
         natural: (0.0, 0.0),
         form: None,
     };
-    Ok((image, cost, header.width, header.height))
+    Ok((image, header.width, header.height))
 }
 
 fn parse_png_header(data: &[u8]) -> std::result::Result<PngHeader, Failure> {
@@ -1748,10 +1840,7 @@ mod tests {
         let cancel = weavon_core::CancelToken::new();
         cancel.cancel();
         ctx.set_cancel_token(Some(cancel));
-        let budget = Budget {
-            document: MAX_DOCUMENT_BYTES,
-            work: MAX_DECODE_WORK,
-        };
+        let budget = Budget::new(cmyk.len(), WORK_FLOOR, WORK_FLOOR);
         let mut work = 0usize;
         let err = decode(cmyk, true, &ctx, budget, &mut work)
             .expect_err("cancelled context must fail decode");

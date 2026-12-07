@@ -16,6 +16,12 @@ This file records each notable change to Weavon. The version numbers follow
   float samples and straight or premultiplied alpha. BigTIFF, old-style
   JPEG, uncompressed YCbCr and CIE Lab TIFF images still fall back to the
   alt text with `W_PDF_IMAGE_FALLBACK`.
+- Show every image of a document with many large images at full
+  resolution. The image limits of a document now grow with the size of its
+  image files and count the data stored in the PDF rather than the decoded
+  pixels, and one image may hold 128 MiB of pixels before it is scaled down
+  (32 MiB before). A small file that claims a huge image, a decompression
+  bomb, still falls back with `W_PDF_IMAGE_FALLBACK`.
 
 ## [0.3.0] - 2026-12-07
 

@@ -568,9 +568,13 @@ fn parse_pdf_max_pages_val(value: &Val) -> PdfResult<usize> {
 /// YCbCr and CIE Lab TIFF images are not read.
 /// An SVG image becomes a vector form XObject; an SVG feature that the
 /// engine does not draw gives `W_SVG_FEATURE_UNSUPPORTED`.
-/// The limits are 8192 pixels for each side, 32 MiB of decoded data for
-/// each PNG image, 64 MiB of image data for each document and 256
-/// different images. The `width` and `height` attributes set the image
+/// The limits are 8192 pixels for each side and 128 MiB of decoded data for
+/// each image (a larger image is scaled down), and 256 different images.
+/// The images of a document may store 256 MiB, or 16 times the size of
+/// their files, in the PDF, and decode 512 MiB, or 128 times the size of
+/// their files. One image may decode 385 MiB, enough for any image within
+/// the size limit, or 128 times the size of its file: a small file that
+/// claims a huge image, a decompression bomb, falls back before it decodes. The `width` and `height` attributes set the image
 /// size. An image without them has its natural size at its own resolution,
 /// or at 72 dpi.
 ///

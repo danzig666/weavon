@@ -2625,6 +2625,162 @@ fn cut_png(width: u32, height: u32, color_type: u8, tag: u32) -> Vec<u8> {
 }
 
 #[test]
+fn many_large_honest_images_all_embed_at_full_size() {
+    // Three 2464 x 3488 RGBA scans of 34 MB each decode 103 MB together. Each
+    // used to be scaled down (32 MiB per image) and most dropped (64 MiB per
+    // document). They are flat colours, so the PDF stays small, and none of
+    // them may be scaled down or dropped now.
+    let files: Vec<(String, Vec<u8>)> = (0..3u8)
+        .map(|index| {
+            let mut row = vec![0];
+            for _ in 0..2464 {
+                row.extend([index * 80, 100, 200 - index * 60, 255]);
+            }
+            let raw = row.repeat(3488);
+            (format!("scan{index}.png"), png(2464, 3488, 8, 6, &raw, &[]))
+        })
+        .collect();
+    let refs: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(name, data)| (name.as_str(), data.as_slice()))
+        .collect();
+    let mut context = media_context(&refs);
+    let images: Vec<Inline> = files
+        .iter()
+        .map(|(name, _)| image(name, name, &[]))
+        .collect();
+    let pdf = render_with(&doc(&[], vec![Block::Para(images)]), &mut context);
+    assert!(
+        context.diagnostics().is_empty(),
+        "{:?}",
+        context.diagnostics()
+    );
+    let full = image_objects(&pdf)
+        .iter()
+        .filter(|object| object.dict.contains("/Width 2464 /Height 3488"))
+        .count();
+    assert!(full >= 3, "{full} images at full size");
+}
+
+#[test]
+fn flat_images_from_small_files_keep_their_full_size() {
+    // A blank A4 page at 600 dpi in RGB and a 16-bit RGB photo of one
+    // colour: 104 MB and 72 MB of pixels from files of 100 to 200 KB. Each
+    // fits the image size limit, so neither may be taken for a bomb.
+    let flat = |width: u32, height: u32, depth: u8, sample_bytes: usize| {
+        let mut row = vec![0u8];
+        row.resize(1 + width as usize * 3 * sample_bytes, 0xEE);
+        png(width, height, depth, 2, &row.repeat(height as usize), &[])
+    };
+    let page = flat(4960, 7016, 8, 1);
+    let photo = flat(4000, 3000, 16, 2);
+    assert!(page.len() < 200_000 && photo.len() < 200_000);
+    let mut context = media_context(&[("page.png", &page), ("photo.png", &photo)]);
+    let pdf = render_with(
+        &doc(
+            &[],
+            vec![Block::Para(vec![
+                image("page.png", "Page", &[]),
+                image("photo.png", "Photo", &[]),
+            ])],
+        ),
+        &mut context,
+    );
+    assert!(
+        context.diagnostics().is_empty(),
+        "{:?}",
+        context.diagnostics()
+    );
+    let dicts: Vec<String> = image_objects(&pdf)
+        .into_iter()
+        .map(|object| object.dict)
+        .collect();
+    for size in ["/Width 4960 /Height 7016", "/Width 4000 /Height 3000"] {
+        assert!(dicts.iter().any(|dict| dict.contains(size)), "{size}");
+    }
+}
+
+#[test]
+fn decompression_bomb_falls_back_before_decoding() {
+    // A 16-bit RGBA PNG of 8192 x 8192 pixels has 537 MB of scanlines, more
+    // than any image that fits the size limit needs, from a file of a few
+    // dozen bytes. The store refuses it from its header: the data is never
+    // inflated.
+    let bomb = png(8192, 8192, 16, 6, &[0; 64], &[]);
+    assert!(bomb.len() < 200, "the file has {} bytes", bomb.len());
+    let mut context = media_context(&[("bomb.png", &bomb)]);
+    let started = Instant::now();
+    let pdf = render_with(
+        &doc(&[], vec![Block::Para(vec![image("bomb.png", "Bomb", &[])])]),
+        &mut context,
+    );
+    assert!(started.elapsed().as_secs() < 2, "{:?}", started.elapsed());
+    assert!(image_objects(&pdf).is_empty());
+    let messages: Vec<String> = context
+        .diagnostics()
+        .iter()
+        .map(|diagnostic| diagnostic.message.clone())
+        .collect();
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(
+        messages[0].contains("so it looks like a decompression bomb"),
+        "{}",
+        messages[0]
+    );
+}
+
+/// A CCITT G4 fax TIFF that claims `side` x `side` pixels and has no strip
+/// data: the decoder reads every row as white.
+fn fax_claim(side: u32) -> Vec<u8> {
+    let entries: [(u16, u16, u32, u32); 7] = [
+        (256, 4, 1, side),
+        (257, 4, 1, side),
+        (258, 3, 1, 1),
+        (259, 3, 1, 4),
+        (262, 3, 1, 0),
+        (273, 4, 1, 1_000_000),
+        (279, 4, 1, 16),
+    ];
+    let mut file = b"II*\x00\x08\x00\x00\x00".to_vec();
+    file.extend((entries.len() as u16).to_le_bytes());
+    for (tag, kind, count, value) in entries {
+        file.extend(tag.to_le_bytes());
+        file.extend(kind.to_le_bytes());
+        file.extend(count.to_le_bytes());
+        file.extend(value.to_le_bytes());
+    }
+    file.extend([0; 4]);
+    file
+}
+
+#[test]
+fn tiny_tiffs_that_claim_huge_images_finish_quickly() {
+    // A 100-byte fax file decodes as a white page. The first claims 16
+    // million pixels and is decoded; the second claims 900 million, more
+    // than the header check lets through from a small file, and stops
+    // before decoding.
+    for (side, embeds) in [(4_000, true), (30_000, false)] {
+        let file = fax_claim(side);
+        let mut context = media_context(&[("claim.tif", &file)]);
+        let started = Instant::now();
+        let pdf = render_with(
+            &doc(
+                &[],
+                vec![Block::Para(vec![image("claim.tif", "Claim", &[])])],
+            ),
+            &mut context,
+        );
+        let elapsed = started.elapsed();
+        assert!(elapsed.as_secs() < 5, "{side}: {elapsed:?}");
+        assert_eq!(!image_objects(&pdf).is_empty(), embeds, "{side}");
+        if !embeds {
+            let message = &context.diagnostics()[0].message;
+            assert!(message.contains("decompression bomb"), "{message}");
+        }
+    }
+}
+
+#[test]
 fn many_broken_pngs_fall_back_quickly_within_the_decode_budget() {
     let first = cut_png(4096, 4096, 0, 0);
     assert!(first.len() < 80, "the file has {} bytes", first.len());
@@ -2653,10 +2809,10 @@ fn many_broken_pngs_fall_back_quickly_within_the_decode_budget() {
         .collect();
     assert_eq!(messages.len(), 300);
     assert!(messages[0].contains("data is corrupt"), "{}", messages[0]);
-    // Each file asks for 32 MiB of decoded bytes, so after a few files the
+    // Each file asks for 32 MiB of decoding, so after a few files the
     // decode budget of the document is used and the rest stop at once.
     assert!(
-        messages[299].contains("tried to decode more than"),
+        messages[299].contains("bytes of decoding, more than 128 times the size of their files"),
         "{}",
         messages[299]
     );
@@ -9109,7 +9265,8 @@ fn minimal_lossless_webp() -> Vec<u8> {
 
 #[test]
 fn downscales_oversized_png_screenshots_and_decodes_adam7_gif_webp_and_cmyk_jpeg() {
-    // 1. Oversized 4000x3000 RGBA PNG (48 MB raw > 32 MiB cap) and 9000x40 RGB PNG (> 8192 px).
+    // 1. A 4000x3000 RGBA PNG (48 MB raw, under the 128 MiB image cap, so it
+    // stays full size) and a 9000x40 RGB PNG (> 8192 px, so it is scaled down).
     // Compress zero scanlines directly so test construction is fast.
     let mut big_rgba_raw = Vec::with_capacity(3000 * (4000 * 4 + 1));
     for _ in 0..3000 {
@@ -9167,6 +9324,10 @@ fn downscales_oversized_png_screenshots_and_decodes_adam7_gif_webp_and_cmyk_jpeg
     assert!(
         !text(&pdf).contains("/DeviceCMYK"),
         "CMYK JPEG under PDF/A must convert cleanly to DeviceRGB"
+    );
+    assert!(
+        text(&pdf).contains("/Width 4000 /Height 3000"),
+        "the 4000x3000 screenshot must keep its full size"
     );
     let rep = weavon_pdf::check_pdf_compliance(&pdf, weavon_pdf::ComplianceStandard::All);
     assert!(rep.passed, "{}", rep.format_human());

@@ -20,8 +20,10 @@ pub(super) use webp::{decode_webp, is_webp};
 pub(super) const MAX_INPUT_DIMENSION: u32 = 32_768;
 pub(super) const MAX_INPUT_PIXELS: usize = 256_000_000;
 /// Hard ceiling on peak working source-buffer memory during a single decode
-/// (GIF, lossless WebP, lossy WebP, or JPEG) before any allocation happens.
-pub(super) const MAX_SOURCE_DECODE_BYTES: usize = 64 << 20;
+/// (GIF, lossless WebP, lossy WebP, JPEG, or TIFF) before any allocation
+/// happens. It is twice [`MAX_IMAGE_BYTES`]: a full-size source buffer and
+/// its scaled output, or the coefficients of a large CMYK JPEG.
+pub(super) const MAX_SOURCE_DECODE_BYTES: usize = 2 * MAX_IMAGE_BYTES;
 
 pub(super) struct DecodedImage {
     pub(super) width: u32,
@@ -472,27 +474,32 @@ mod tests {
     fn gif_peak_memory_budget_accounts_for_downscale_and_lzw_payload() {
         let ctx = Context::pure();
 
-        // 1. Canvas alone fits within the 64 MiB peak cap, and canvas + frame indices fit too,
-        // but canvas + concurrent downscale output buffer exceeds 64 MiB.
-        // A 3000 x 3000 transparent frame needs a 36 MiB canvas plus an ~32 MiB downscale buffer.
+        // 1. Canvas alone fits within the 256 MiB peak cap, and canvas + frame indices fit too,
+        // but canvas + concurrent downscale output buffer exceeds 256 MiB.
+        // A 7000 x 7000 transparent frame needs a 187 MiB canvas plus a 128 MiB downscale buffer.
         let mut downscale_gif = Vec::new();
         downscale_gif.extend_from_slice(b"GIF89a");
-        downscale_gif.extend_from_slice(&3000u16.to_le_bytes());
-        downscale_gif.extend_from_slice(&3000u16.to_le_bytes());
+        downscale_gif.extend_from_slice(&7000u16.to_le_bytes());
+        downscale_gif.extend_from_slice(&7000u16.to_le_bytes());
         downscale_gif.extend_from_slice(&[0x80, 0, 0, 0, 0, 0, 255, 0, 0]);
         // Graphics Control Extension with transparency flag enabled.
         downscale_gif.extend_from_slice(&[0x21, 0xF9, 0x04, 0x01, 0, 0, 0, 0x00]);
-        // Frame covering the full 3000x3000 screen.
+        // Frame covering the full 7000x7000 screen.
         downscale_gif.push(0x2C);
         downscale_gif.extend_from_slice(&0u16.to_le_bytes());
         downscale_gif.extend_from_slice(&0u16.to_le_bytes());
-        downscale_gif.extend_from_slice(&3000u16.to_le_bytes());
-        downscale_gif.extend_from_slice(&3000u16.to_le_bytes());
+        downscale_gif.extend_from_slice(&7000u16.to_le_bytes());
+        downscale_gif.extend_from_slice(&7000u16.to_le_bytes());
         downscale_gif.push(0x00);
         downscale_gif.extend_from_slice(&[2, 2, 0x4C, 0x01, 0x00, 0x3B]);
+        let refused = decode_gif(&downscale_gif, &ctx, MAX_IMAGE_BYTES)
+            .err()
+            .and_then(|failure| failure.skip_reason().map(str::to_owned));
         assert!(
-            decode_gif(&downscale_gif, &ctx, MAX_IMAGE_BYTES).is_err(),
-            "GIF exceeding 64 MiB when including concurrent downscale buffer must be rejected"
+            refused
+                .as_deref()
+                .is_some_and(|reason| reason.contains("decode working memory limit")),
+            "GIF exceeding 256 MiB when including concurrent downscale buffer must be rejected: {refused:?}"
         );
 
         // 2. Tiny 2x2 canvas with copied LZW sub-block payload exceeding max_peak (2 * max_bytes).
