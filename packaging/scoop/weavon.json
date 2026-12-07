@@ -1,25 +1,25 @@
 {
-    "version": "0.3.0",
+    "version": "0.3.1-tiff.1",
     "description": "Convert documents between formats, compatible with Pandoc 3.14",
     "homepage": "https://weavon.org/",
     "license": "MIT|Apache-2.0",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/weavon/weavon/releases/download/v0.3.0/weavon-v0.3.0-x86_64-pc-windows-msvc.zip",
-            "hash": "489b347f1c4f491e0e9ed57233ed7da7e370b9ecca9f497ec75b83f7fedd6361",
-            "extract_dir": "weavon-v0.3.0-x86_64-pc-windows-msvc"
+            "url": "https://github.com/danzig666/weavon/releases/download/v0.3.1-tiff.1/weavon-v0.3.1-tiff.1-x86_64-pc-windows-msvc.zip",
+            "hash": "9ab174b0806690a61e050740fc1c6eb4b18346c0374b1457973065c419cbbabf",
+            "extract_dir": "weavon-v0.3.1-tiff.1-x86_64-pc-windows-msvc"
         }
     },
     "bin": [
         "weavon.exe"
     ],
     "checkver": {
-        "github": "https://github.com/weavon/weavon"
+        "github": "https://github.com/danzig666/weavon"
     },
     "autoupdate": {
         "architecture": {
             "64bit": {
-                "url": "https://github.com/weavon/weavon/releases/download/v$version/weavon-v$version-x86_64-pc-windows-msvc.zip",
+                "url": "https://github.com/danzig666/weavon/releases/download/v$version/weavon-v$version-x86_64-pc-windows-msvc.zip",
                 "hash": {
                     "url": "$url.sha256"
                 },

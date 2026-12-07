@@ -426,16 +426,19 @@ class PackagingTest(unittest.TestCase):
 
     def test_formula_blocks_pick_the_right_archive(self):
         text = FORMULA.read_text(encoding="utf-8")
+        # The formula follows the release of the repository it downloads
+        # from, which a fork can publish ahead of TAG.
+        tag = "v" + re.search(r'^\s*version "([^"]+)"', text, re.M)[1]
         blocks = re.findall(r"on_(macos|linux) do\n(.*?)\n  end\n", text, re.S)
         found = {}
         for system, body in blocks:
             for cpu, url in re.findall(r'on_(arm|intel) do\n\s*url "([^"]+)"', body):
                 found[(system, cpu)] = url.rsplit("/", 1)[1]
         self.assertEqual(found, {
-            ("macos", "arm"): f"weavon-{TAG}-aarch64-apple-darwin.tar.gz",
-            ("macos", "intel"): f"weavon-{TAG}-x86_64-apple-darwin.tar.gz",
-            ("linux", "arm"): f"weavon-{TAG}-aarch64-unknown-linux-gnu.tar.gz",
-            ("linux", "intel"): f"weavon-{TAG}-x86_64-unknown-linux-gnu.tar.gz",
+            ("macos", "arm"): f"weavon-{tag}-aarch64-apple-darwin.tar.gz",
+            ("macos", "intel"): f"weavon-{tag}-x86_64-apple-darwin.tar.gz",
+            ("linux", "arm"): f"weavon-{tag}-aarch64-unknown-linux-gnu.tar.gz",
+            ("linux", "intel"): f"weavon-{tag}-x86_64-unknown-linux-gnu.tar.gz",
         })
         self.assertIn('generate_completions_from_executable(bin/"weavon", "completions")', text)
         self.assertIn('license any_of: ["MIT", "Apache-2.0"]', text)
@@ -465,7 +468,8 @@ class PackagingTest(unittest.TestCase):
         arch = manifest["architecture"]["64bit"]
         auto = manifest["autoupdate"]["architecture"]["64bit"]
         self.assertEqual(manifest["bin"], ["weavon.exe"])
-        self.assertEqual(manifest["checkver"], {"github": "https://github.com/weavon/weavon"})
+        repo = re.match(r"https://github\.com/([^/]+/[^/]+)/releases/", arch["url"])[1]
+        self.assertEqual(manifest["checkver"], {"github": f"https://github.com/{repo}"})
         version = manifest["version"]
         self.assertEqual(auto["url"].replace("$version", version), arch["url"])
         self.assertEqual(auto["extract_dir"].replace("$version", version), arch["extract_dir"])
